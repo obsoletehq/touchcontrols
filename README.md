@@ -7,7 +7,7 @@ A native macOS Swift + SwiftUI background app that turns your MacBook trackpad e
 
 ## Status
 
-> **Note:** This project is most likely a one-shot build and is poorly maintained. Expect limited updates, rough edges, and minimal support — feel free to fork and modify it as you like.
+> **Note:** This project is most likely a one-shot build and is poorly maintained. Expect limited updates, rough edges, and minimal support — pull requests will still be reviewed and merged if they are good.
 
 ## Features
 
