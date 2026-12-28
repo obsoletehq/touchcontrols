@@ -100,6 +100,13 @@ public final class SystemActionExecutor {
         }
     }
 
+    /// Clears cached hardware levels so the next slide reads fresh state (e.g. after sleep/wake).
+    public func resetCaches() {
+        flushPendingWrites()
+        invalidateCaches()
+        lastHapticStep = -1
+    }
+
     /// Triggers any action immediately (used by the "Test Action" button in Settings).
     @discardableResult
     public func testAction(_ action: GestureAction, globalSettings: AppSettings) -> HUDFeedback? {

@@ -159,6 +159,7 @@ public final class MultitouchBridge: @unchecked Sendable {
     public private(set) var statusMessage: String = "Not initialized"
 
     private var devices: [MTDeviceRef] = []
+    private var retainedDevicesArray: CFArray?
 
     private var createListFn: MTDeviceCreateListFn?
     private var registerFn: MTRegisterContactFrameCallbackFn?
@@ -233,6 +234,8 @@ public final class MultitouchBridge: @unchecked Sendable {
             }
         }
 
+        // Retain the CFArray so MTDeviceRef pointers stay valid until stop()
+        retainedDevicesArray = foundDevices.isEmpty ? nil : cfArray
         devices = foundDevices
         deviceCount = foundDevices.count
         isRunning = !foundDevices.isEmpty
@@ -244,8 +247,13 @@ public final class MultitouchBridge: @unchecked Sendable {
             : "Monitoring \(foundDevices.count) trackpad\(foundDevices.count == 1 ? "" : "s")"
     }
 
+    public func restart(onFrame: @escaping @Sendable (TouchFrame) -> Void) {
+        stop()
+        start(onFrame: onFrame)
+    }
+
     public func stop() {
-        guard isRunning else { return }
+        guard isRunning || !devices.isEmpty || retainedDevicesArray != nil else { return }
 
         if let unregisterFn, let stopFn {
             for device in devices {
@@ -255,6 +263,7 @@ public final class MultitouchBridge: @unchecked Sendable {
         }
 
         devices.removeAll()
+        retainedDevicesArray = nil
         sharedRelay.setHandler(nil)
         isRunning = false
         statusMessage = "Paused"

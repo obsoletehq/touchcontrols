@@ -143,4 +143,9 @@ public final class CursorSuppressor: @unchecked Sendable {
         runLoopSource = nil
         isActive = false
     }
+
+    public func restart() {
+        stop()
+        start()
+    }
 }

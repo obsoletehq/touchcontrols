@@ -107,6 +107,8 @@ final class AppCoordinator {
     let hudController = HUDWindowController()
 
     private let pipeline: TouchPipeline
+    private var wakeRetryWorkItem: DispatchWorkItem?
+    private var sleepWakeObservers: [NSObjectProtocol] = []
 
     var activeTouches: [TouchPoint] = []
     var activeGestureID: UUID?
@@ -128,6 +130,7 @@ final class AppCoordinator {
         self.store = initialStore
         self.pipeline = TouchPipeline(settings: initialStore.settings)
         self.observeSettingsChanges()
+        self.observeSleepWake()
         refreshSystemLevels()
         syncCursorSuppressor()
         startMonitoring()
@@ -145,10 +148,71 @@ final class AppCoordinator {
         }
     }
 
-    func startMonitoring() {
+    private func observeSleepWake() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+
+        sleepWakeObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleWillSleep()
+                }
+            }
+        )
+
+        for wakeName in [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ] {
+            sleepWakeObservers.append(
+                wsCenter.addObserver(forName: wakeName, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.handleDidWake()
+                    }
+                }
+            )
+        }
+    }
+
+    private func handleWillSleep() {
+        wakeRetryWorkItem?.cancel()
+        wakeRetryWorkItem = nil
+        actionExecutor.resetCaches()
+        pipeline.reset()
+        activeTouches = []
+        activeGestureID = nil
+        cursorSuppressor.setSuppressionState(active: false, preserveScrollTail: false)
+        cursorSuppressor.stop()
+        multitouchBridge.stop()
+    }
+
+    private func handleDidWake() {
+        wakeRetryWorkItem?.cancel()
+        actionExecutor.resetCaches()
+        pipeline.reset()
+        activeTouches = []
+        activeGestureID = nil
+        cursorSuppressor.setSuppressionState(active: false, preserveScrollTail: false)
+
+        restartMonitoring()
+        refreshSystemLevels()
+
+        // Retry once after 1.5s in case internal or Bluetooth trackpads finish re-enumerating after wake
+        let retry = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.restartMonitoring()
+                self.refreshSystemLevels()
+            }
+        }
+        wakeRetryWorkItem = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: retry)
+    }
+
+    private func makeFrameHandler() -> @Sendable (TouchFrame) -> Void {
         let pipeline = self.pipeline
         let suppressor = self.cursorSuppressor
-        multitouchBridge.start { [weak self] frame in
+        return { [weak self] frame in
             guard let output = pipeline.process(frame: frame) else { return }
             if suppressor.isActive {
                 suppressor.setSuppressionState(
@@ -159,6 +223,21 @@ final class AppCoordinator {
             DispatchQueue.main.async {
                 self?.applyPipelineOutput(output)
             }
+        }
+    }
+
+    func startMonitoring() {
+        multitouchBridge.start(onFrame: makeFrameHandler())
+    }
+
+    func restartMonitoring() {
+        multitouchBridge.restart(onFrame: makeFrameHandler())
+        hasAccessibility = CursorSuppressor.hasAccessibilityPermission
+        pipeline.updateSettings(store.settings)
+        if store.settings.suppressCursorDuringEdgeGesture && hasAccessibility {
+            cursorSuppressor.restart()
+        } else {
+            cursorSuppressor.stop()
         }
     }
 
