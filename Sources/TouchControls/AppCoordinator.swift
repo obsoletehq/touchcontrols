@@ -10,6 +10,8 @@ private final class TouchPipeline: @unchecked Sendable {
     private var settings: AppSettings
     private var visualizerVisible: Bool = false
     private var cursorSuppressionEnabled: Bool = true
+    private var lastSuppressionActive: Bool = false
+    private var lastSuppressedFingerCount: Int = 0
     private var lastVisualizerPushTime: TimeInterval = 0
     private let visualizerMinInterval: TimeInterval = 0.033 // ~30Hz
 
@@ -34,6 +36,8 @@ private final class TouchPipeline: @unchecked Sendable {
     func reset() {
         lock.lock()
         engine.reset()
+        lastSuppressionActive = false
+        lastSuppressedFingerCount = 0
         lock.unlock()
     }
 
@@ -53,11 +57,16 @@ private final class TouchPipeline: @unchecked Sendable {
         let locked = engine.isGestureLocked
         let activeID = engine.activeGestureID
 
-        // Only suppress input in other apps once the gesture has actually locked along the
+        // Only suppress input in other apps once the gesture claims or locks along the
         // edge's axis, so normal 2-finger vertical scrolling near top/bottom edges still works.
-        let suppress = cursorSuppressionEnabled && locked
+        let suppress = cursorSuppressionEnabled && engine.shouldSuppressSystemInput
+        let suppressChanged = suppress != lastSuppressionActive
+        let wasSuppressedMultiFinger = lastSuppressionActive && !suppress && lastSuppressedFingerCount >= 2
 
-        var endedMultiFinger = false
+        lastSuppressionActive = suppress
+        lastSuppressedFingerCount = suppress ? max(engine.activeFingerCount, lastSuppressedFingerCount) : 0
+
+        var endedMultiFinger = wasSuppressedMultiFinger
         for event in events {
             if case .gestureEnded(let config) = event, config.fingerCount.rawValue >= 2 {
                 endedMultiFinger = true
@@ -77,7 +86,7 @@ private final class TouchPipeline: @unchecked Sendable {
         }
         lock.unlock()
 
-        if events.isEmpty && touchesToSend == nil {
+        if events.isEmpty && touchesToSend == nil && !suppressChanged {
             return nil
         }
 

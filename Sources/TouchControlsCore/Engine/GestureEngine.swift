@@ -17,6 +17,7 @@ public final class GestureEngine: @unchecked Sendable {
         var lastX: Double
         var lastY: Double
         var isLocked: Bool
+        var isAxisClaimed: Bool
         var discreteFired: Bool
         var candidateGestureIDs: [UUID]
         var lockedTouchIDs: Set<Int32>
@@ -32,11 +33,17 @@ public final class GestureEngine: @unchecked Sendable {
     private let singleFingerSettleDelay: Double = 0.035
     private let rimDropoutGraceSeconds: Double = 0.03
     private let maxResumeDistance: Double = 0.12
+    private let axisClaimDeadzoneCap: Double = 0.02
 
     public init() {}
 
     public var isGestureLocked: Bool {
         session?.isLocked ?? false
+    }
+
+    public var shouldSuppressSystemInput: Bool {
+        guard let session else { return false }
+        return session.isLocked || session.isAxisClaimed
     }
 
     public var isTrackingCandidate: Bool {
@@ -222,12 +229,24 @@ public final class GestureEngine: @unchecked Sendable {
             ) {
                 current.gesture = matched
                 current.isLocked = true
+                current.isAxisClaimed = true
                 current.lockedTouchIDs = Set(active.map(\.id))
                 justLocked = true
                 // Start smoothly from slightly before current position to avoid a big initial jump
                 current.lastX = current.startX
                 current.lastY = current.startY
             } else {
+                // Suppress other apps early once motion clearly aligns with a candidate's edge axis,
+                // so discrete gestures with larger deadzones (e.g. horizontal bottom-edge swipes) don't
+                // leak initial scroll or swipe events before locking.
+                if !current.isAxisClaimed, hasAxisAlignedCandidate(
+                    candidateIDs: current.candidateGestureIDs,
+                    totalX: totalX,
+                    totalY: totalY,
+                    settings: settings
+                ) {
+                    current.isAxisClaimed = true
+                }
                 current.lastX = centroidX
                 current.lastY = centroidY
                 session = current
@@ -317,6 +336,7 @@ public final class GestureEngine: @unchecked Sendable {
             lastX: centroidX,
             lastY: centroidY,
             isLocked: false,
+            isAxisClaimed: false,
             discreteFired: false,
             candidateGestureIDs: matching.map(\.id),
             lockedTouchIDs: Set(activeTouches.map(\.id)),
@@ -374,6 +394,28 @@ public final class GestureEngine: @unchecked Sendable {
             let axisDistance = candidate.edge.isVertical ? abs(totalY) : abs(totalX)
             let crossDistance = candidate.edge.isVertical ? abs(totalX) : abs(totalY)
             return crossDistance > max(0.04, candidate.deadzone) && crossDistance > axisDistance * 1.2
+        }
+    }
+
+    private func hasAxisAlignedCandidate(
+        candidateIDs: [UUID],
+        totalX: Double,
+        totalY: Double,
+        settings: AppSettings
+    ) -> Bool {
+        let candidates = candidateIDs.compactMap { id in
+            settings.gestures.first { $0.id == id && $0.isEnabled }
+        }
+        return candidates.contains { candidate in
+            let axisDistance = candidate.edge.isVertical ? abs(totalY) : abs(totalX)
+            let crossDistance = candidate.edge.isVertical ? abs(totalX) : abs(totalY)
+            let signedTotal = candidate.edge.isVertical ? totalY : totalX
+            let effectiveTotal = candidate.invertDirection ? -signedTotal : signedTotal
+            let threshold = min(candidate.deadzone, axisClaimDeadzoneCap)
+
+            guard axisDistance >= threshold else { return false }
+            guard axisDistance >= crossDistance * 1.15 else { return false }
+            return candidate.direction == .bidirectional || candidate.direction.allows(delta: effectiveTotal, for: candidate.edge)
         }
     }
 

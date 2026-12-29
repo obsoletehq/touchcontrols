@@ -541,4 +541,62 @@ struct GestureEngineTests {
             Issue.record("Expected positive continuous event for bottomToTop gesture")
         }
     }
+
+    @Test("Bottom edge horizontal gesture suppresses system input before reaching discrete deadzone and releases on lift")
+    func horizontalBottomEdgeSuppressesEarlyAndReleases() {
+        let engine = GestureEngine()
+        let settings = AppSettings.defaults // bottom edge: 2F discrete, deadzone 0.08
+
+        _ = engine.process(
+            frame: TouchFrame(touches: [
+                TouchPoint(id: 1, x: 0.35, y: 0.06),
+                TouchPoint(id: 2, x: 0.42, y: 0.06)
+            ], timestamp: 7.000),
+            settings: settings
+        )
+        #expect(engine.shouldSuppressSystemInput == false)
+
+        // Move 0.03 horizontally: past 0.02 axis claim threshold, still below 0.08 discrete deadzone
+        let claimed = engine.process(
+            frame: TouchFrame(touches: [
+                TouchPoint(id: 1, x: 0.38, y: 0.06),
+                TouchPoint(id: 2, x: 0.45, y: 0.06)
+            ], timestamp: 7.020),
+            settings: settings
+        )
+        #expect(claimed.isEmpty)
+        #expect(engine.isGestureLocked == false)
+        #expect(engine.shouldSuppressSystemInput == true)
+
+        // Lifting before discrete deadzone clears suppression cleanly
+        let ended = engine.process(frame: TouchFrame(touches: [], timestamp: 7.040), settings: settings)
+        #expect(ended.isEmpty)
+        #expect(engine.shouldSuppressSystemInput == false)
+    }
+
+    @Test("Vertical 2-finger scroll near bottom edge does not suppress system input")
+    func verticalScrollNearBottomEdgeNotSuppressed() {
+        let engine = GestureEngine()
+        let settings = AppSettings.defaults
+
+        _ = engine.process(
+            frame: TouchFrame(touches: [
+                TouchPoint(id: 1, x: 0.40, y: 0.07),
+                TouchPoint(id: 2, x: 0.47, y: 0.07)
+            ], timestamp: 8.000),
+            settings: settings
+        )
+        #expect(engine.shouldSuppressSystemInput == false)
+
+        // Drag strongly upward (vertical scroll away from bottom edge)
+        let moved = engine.process(
+            frame: TouchFrame(touches: [
+                TouchPoint(id: 1, x: 0.40, y: 0.16),
+                TouchPoint(id: 2, x: 0.47, y: 0.16)
+            ], timestamp: 8.020),
+            settings: settings
+        )
+        #expect(moved.isEmpty)
+        #expect(engine.shouldSuppressSystemInput == false)
+    }
 }
